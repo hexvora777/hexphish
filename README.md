@@ -79,7 +79,7 @@ hexphish/
 │   ├── test_v2.py           # v2 bridge/CLI tests
 │   └── mockserver.py
 ├── .github/workflows/
-│   ├── ci.yml               # Python 3.9/3.11/3.13 + Worker + bundle smoke test
+│   ├── ci.yml               # Python 3.11/3.12/3.13 + Worker + bundle smoke test
 │   └── deploy.yml           # deploy to Cloudflare on push to main (needs repo secrets)
 ├── scripts/install_phone.sh
 └── examples/                # config + targets templates
