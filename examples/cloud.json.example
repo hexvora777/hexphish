@@ -1,0 +1,11 @@
+{
+  "worker_url": "https://hexphish.YOUR-SUBDOMAIN.workers.dev",
+  "ingest_token": "replace-with-INGEST_TOKEN",
+  "admin_token": "replace-with-ADMIN_TOKEN",
+  "campaign": "camp-1",
+  "target": "demo",
+  "source": "pyphisher",
+  "enabled": true,
+  "queue_path": "",
+  "flush_interval": 15
+}

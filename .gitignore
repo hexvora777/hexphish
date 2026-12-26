@@ -1,0 +1,29 @@
+# local configs & secrets
+/hexphish.json
+/cloud.json
+files/cloud.json
+*.hexphish.bak
+.hexphish-deploy/
+
+# runtime data
+*.db
+*.db-wal
+*.db-shm
+hexphish_watch_state.json
+/captures.csv
+/captures.json
+/links.csv
+/targets.csv
+*.log
+
+# clones & tooling
+/pyphisher/
+/PyPhisher/
+.venv/
+venv/
+node_modules/
+.wrangler/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store

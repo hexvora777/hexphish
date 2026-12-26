@@ -1,0 +1,14 @@
+name = "hexphish"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# D1 database binding. Create the database once with:
+#   npx wrangler d1 create hexphish
+# then paste the database_id below (or let deploy.sh do it).
+[[d1_databases]]
+binding = "DB"
+database_name = "hexphish"
+database_id = "PUT_YOUR_DATABASE_ID_HERE"
+
+[observability]
+enabled = true
