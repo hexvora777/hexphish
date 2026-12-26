@@ -15,13 +15,13 @@ concurrency:
   group: deploy-cloudflare
   cancel-in-progress: false
 
-env:
-  HAS_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
-
 jobs:
   deploy:
     name: Deploy Worker + D1
-    if: ${{ env.HAS_CLOUDFLARE_TOKEN == 'true' }}
+    # Enable automatic deploys by setting repository variable DEPLOY_ENABLED=true
+    # (Settings -> Secrets and variables -> Actions -> Variables) and adding the
+    # Cloudflare secrets listed in the README.
+    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

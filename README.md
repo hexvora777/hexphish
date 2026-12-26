@@ -122,7 +122,7 @@ bash cloudflare/deploy.sh                 # creates D1, uploads secrets, deploys
 
 `deploy.sh` also uploads any of `VIEWER_TOKEN`, `DATA_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `NOTIFY_WEBHOOK`, `TURNSTILE_SECRET` that are exported. Generate an encryption key with `openssl rand -base64 32`.
 
-For automatic deploys on push to `main`, add repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ADMIN_TOKEN`, `D1_DATABASE_ID` and optionally the rest; `.github/workflows/deploy.yml` runs tests, patches `database_id`, and deploys.
+For automatic deploys on push to `main`, add repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ADMIN_TOKEN`, `D1_DATABASE_ID` (and optionally the rest), then add a repository **variable** `DEPLOY_ENABLED=true` (Settings → Secrets and variables → Actions → Variables). `.github/workflows/deploy.yml` then runs the Worker tests, patches `database_id`, and deploys; until then the deploy job is skipped.
 
 Or run it from the CLI: `python3 hexphish.py deploy` (copies `cloudflare/` to `~/.local/share/hexphish/deploy`; `--keep-local` deploys in place).
 
