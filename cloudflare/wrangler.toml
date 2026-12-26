@@ -10,5 +10,20 @@ binding = "DB"
 database_name = "hexphish"
 database_id = "PUT_YOUR_DATABASE_ID_HERE"
 
+# Daily maintenance: purge events older than retention_days + stale rate-limit buckets.
+[triggers]
+crons = ["17 3 * * *"]
+
 [observability]
 enabled = true
+
+# Secrets (set with `wrangler secret put <NAME>` or `bash deploy.sh`):
+#   ADMIN_TOKEN              required  full admin access (dashboard + API + bot)
+#   INGEST_TOKEN             optional  write-only token for POST /api/ingest
+#   VIEWER_TOKEN             optional  read-only dashboard/API token
+#   DATA_KEY                 optional  base64 32-byte key → AES-256-GCM encryption at rest
+#   TELEGRAM_BOT_TOKEN       optional  Telegram alerts + bot commands
+#   TELEGRAM_CHAT_ID         optional  allowed Telegram chat id (var or secret)
+#   TELEGRAM_WEBHOOK_SECRET  optional  validates X-Telegram-Bot-Api-Secret-Token
+#   NOTIFY_WEBHOOK           optional  Discord/Slack/generic webhook for alerts
+#   TURNSTILE_SECRET         optional  Cloudflare Turnstile server secret

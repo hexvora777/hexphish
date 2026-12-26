@@ -97,7 +97,8 @@ def scan_once(bridge: Bridge, targets: list[tuple[Path, str]], state_path: Path,
 
 
 def run_daemon(pyphisher_dir: str | Path, config_path: str | None = None,
-               interval: float = DEFAULT_INTERVAL, once: bool = False, log=print) -> dict:
+               interval: float = DEFAULT_INTERVAL, once: bool = False, log=print,
+               stop_event=None) -> dict:
     cfg = load_config(config_path)
     bridge = Bridge(config=cfg)
     targets = watch_targets(pyphisher_dir)
@@ -116,10 +117,14 @@ def run_daemon(pyphisher_dir: str | Path, config_path: str | None = None,
         log("[hexphish] worker_url not configured — events will queue locally")
     bridge.start_flusher()
 
+    outcome = {"sent": 0, "failed": 0}
     try:
-        while True:
+        while stop_event is None or not stop_event.is_set():
             scan_once(bridge, targets, state_path, log=log)
-            time.sleep(max(0.05, float(interval)))
+            if stop_event is not None:
+                stop_event.wait(max(0.05, float(interval)))
+            else:
+                time.sleep(max(0.05, float(interval)))
     except KeyboardInterrupt:
         log("\n[hexphish] stopping watcher…")
     finally:

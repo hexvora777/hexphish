@@ -1,0 +1,74 @@
+name: Deploy Cloudflare Worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Worker + D1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run Worker tests
+        working-directory: cloudflare
+        run: |
+          node test_worker.mjs
+          node test_v2.mjs
+
+      - name: Configure D1 database id
+        working-directory: cloudflare
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          if grep -q "PUT_YOUR_DATABASE_ID_HERE" wrangler.toml; then
+            if [ -z "$D1_DATABASE_ID" ]; then
+              echo "::error::Add repository secret D1_DATABASE_ID (run 'npx wrangler d1 create hexphish' and copy the uuid)."
+              exit 1
+            fi
+            sed -i "s/PUT_YOUR_DATABASE_ID_HERE/$D1_DATABASE_ID/" wrangler.toml
+          fi
+
+      - name: Deploy with Wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloudflare
+          wranglerVersion: "latest"
+          command: deploy
+          secrets: |
+            ADMIN_TOKEN
+            INGEST_TOKEN
+            VIEWER_TOKEN
+            DATA_KEY
+            TELEGRAM_BOT_TOKEN
+            TELEGRAM_CHAT_ID
+            TELEGRAM_WEBHOOK_SECRET
+            NOTIFY_WEBHOOK
+            TURNSTILE_SECRET
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+          VIEWER_TOKEN: ${{ secrets.VIEWER_TOKEN }}
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          NOTIFY_WEBHOOK: ${{ secrets.NOTIFY_WEBHOOK }}
+          TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}

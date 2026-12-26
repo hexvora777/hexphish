@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    name: Worker tests (Node + fake D1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run v1 Worker tests
+        working-directory: cloudflare
+        run: node test_worker.mjs
+      - name: Run v2 Worker tests
+        working-directory: cloudflare
+        run: node test_v2.mjs
+      - name: Build single-file bundle and smoke-test it
+        working-directory: cloudflare
+        run: |
+          npx --yes esbuild@0.24.0 worker.js --bundle --format=esm --target=es2022 \
+            --banner:js="/* HexPhish Cloud v2 — generated single-file bundle. Source: worker.js + lib/*.js */" \
+            --outfile=dist/worker.js
+          sed 's#from "./worker.js"#from "./dist/worker.js"#' test_v2.mjs > _bundle_test.mjs
+          node _bundle_test.mjs
+          rm -f _bundle_test.mjs
+
+  python:
+    name: Python tests (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Syntax check
+        run: python -m py_compile hexphish.py hexphish/*.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v

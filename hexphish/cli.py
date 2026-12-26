@@ -10,6 +10,8 @@ import json
 import os
 import shutil
 import subprocess
+import threading
+import time
 import sys
 import tempfile
 from pathlib import Path
@@ -18,7 +20,7 @@ from urllib import parse as urlparse
 from urllib import request as urlrequest
 
 from . import __author__, __repo__, __version__
-from .bridge import Bridge, load_config, VERSION as BRIDGE_VERSION
+from .bridge import Bridge, Queue, load_config, VERSION as BRIDGE_VERSION
 from .daemon import run_daemon
 from .patcher import IntegrationError, integrate, revert
 
@@ -455,6 +457,379 @@ def cmd_version(args) -> int:
     return 0
 
 
+
+# ---------------------------------------------------------------- v2 commands
+
+
+class Check:
+    def __init__(self, name: str, status: str, detail: str = ""):
+        self.name = name
+        self.status = status  # ok | warn | fail | skip
+        self.detail = detail
+
+
+def _probe_ingest(base: str, token: str) -> tuple[int, str]:
+    """POST malformed JSON: 400 means the token was accepted, 401 means rejected."""
+    req = urlrequest.Request(
+        base.rstrip("/") + "/api/ingest",
+        data=b"{not-json",
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token,
+            "User-Agent": f"hexphish-cli/{__version__}",
+        },
+    )
+    try:
+        with urlrequest.urlopen(req, timeout=10) as resp:
+            return int(resp.status), ""
+    except urlerror.HTTPError as exc:
+        code = exc.code
+        try:
+            exc.close()
+        except Exception:
+            pass
+        return code, ""
+
+
+def cmd_doctor(args) -> int:
+    checks: list[Check] = []
+    py_ok = sys.version_info >= (3, 9)
+    checks.append(Check("python", "ok" if py_ok else "fail", sys.version.split()[0] + (" (>=3.9)" if py_ok else " — need Python 3.9+")))
+
+    cfg_path = find_config(args.config)
+    cfg = resolve_cfg(args)
+    if cfg_path and Path(cfg_path).is_file():
+        checks.append(Check("config", "ok", f"{Path(cfg_path).resolve()}"))
+    else:
+        checks.append(Check("config", "fail", "no hexphish.json found — run 'hexphish init'"))
+    checks.append(Check("worker_url", "ok" if cfg.get("worker_url") else "fail", cfg.get("worker_url") or "not set"))
+    checks.append(Check("ingest_token", "ok" if cfg.get("ingest_token") else "fail", "set" if cfg.get("ingest_token") else "not set"))
+    checks.append(Check("admin_token", "ok" if cfg.get("admin_token") else "warn", "set" if cfg.get("admin_token") else "not set (cannot use events/export/campaigns CLI)"))
+
+    if args.offline:
+        checks.append(Check("worker", "skip", "offline mode"))
+    elif cfg.get("worker_url"):
+        base = cfg["worker_url"]
+        try:
+            req = urlrequest.Request(base.rstrip("/") + "/healthz", headers={"User-Agent": f"hexphish-cli/{__version__}"})
+            with urlrequest.urlopen(req, timeout=8) as resp:
+                body = resp.read().strip()
+                checks.append(Check("worker", "ok" if body == b"ok" else "warn", f"{base} → {body.decode('utf-8', 'replace')[:40]}"))
+        except Exception as exc:
+            checks.append(Check("worker", "fail", f"{base} unreachable: {exc}"))
+        if cfg.get("ingest_token"):
+            try:
+                code, _ = _probe_ingest(base, cfg["ingest_token"])
+                if code == 400:
+                    checks.append(Check("ingest auth", "ok", "token accepted (probe rejected as invalid JSON, no event stored)"))
+                elif code == 401:
+                    checks.append(Check("ingest auth", "fail", "INGEST_TOKEN rejected — check Worker secret and config"))
+                else:
+                    checks.append(Check("ingest auth", "warn", f"unexpected HTTP {code}"))
+            except Exception as exc:
+                checks.append(Check("ingest auth", "warn", f"probe failed: {exc}"))
+        if cfg.get("admin_token"):
+            try:
+                status, _, _ = http_request(base.rstrip("/") + "/api/events?limit=1", token=cfg["admin_token"], timeout=10)
+                checks.append(Check("admin auth", "ok" if status == 200 else "warn", f"HTTP {status}"))
+            except urlerror.HTTPError as exc:
+                checks.append(Check("admin auth", "fail" if exc.code == 401 else "warn", f"HTTP {exc.code}"))
+                try:
+                    exc.close()
+                except Exception:
+                    pass
+            except Exception as exc:
+                checks.append(Check("admin auth", "warn", str(exc)))
+    else:
+        checks.append(Check("worker", "fail", "worker_url not set"))
+
+    for binary, level, hint in [
+        ("git", "warn", "needed to clone PyPhisher"),
+        ("php", "warn", "PyPhisher local PHP server needs php"),
+        ("ssh", "warn", "PyPhisher SSH tunnel needs openssh"),
+        ("cloudflared", "ok", "tunnel binary for PyPhisher"),
+    ]:
+        found = shutil.which(binary)
+        checks.append(Check(binary, "ok" if found else level, found or f"not found — {hint}"))
+
+    pyphisher_dir = Path(args.pyphisher_dir).expanduser()
+    if (pyphisher_dir / "pyphisher.py").is_file():
+        text = (pyphisher_dir / "pyphisher.py").read_text(encoding="utf-8", errors="replace")
+        patched = "# >>> HEXPHISH BRIDGE >>>" in text
+        checks.append(Check("pyphisher", "ok", f"{pyphisher_dir.resolve()} ({'patched' if patched else 'not patched — hooks off'})"))
+        if not patched:
+            checks.append(Check("pyphisher hooks", "warn", "run 'hexphish integrate' or use 'hexphish daemon'"))
+    else:
+        checks.append(Check("pyphisher", "warn", f"{pyphisher_dir} not found — run 'hexphish run' or 'hexphish integrate --clone'"))
+
+    try:
+        q = Queue(cfg["queue_path"])
+        stats = q.stats()
+        checks.append(Check("queue", "ok" if stats["failing"] == 0 else "warn", f"pending={stats['pending']} sent={stats['sent']} failing={stats['failing']}"))
+    except Exception as exc:
+        checks.append(Check("queue", "warn", f"cannot open queue: {exc}"))
+
+    icons = {"ok": paint("✓", "32"), "warn": paint("!", "33"), "fail": paint("✗", "31"), "skip": paint("-", "90")}
+    print()
+    print(paint("HexPhish doctor", "1"))
+    print(paint("-" * 62, "90"))
+    for check in checks:
+        print(f" {icons.get(check.status, '?')} {check.name:<15} {check.status.upper():<5} {check.detail}")
+    print()
+    failures = sum(1 for c in checks if c.status == "fail")
+    warnings = sum(1 for c in checks if c.status == "warn")
+    if failures:
+        err(f"{failures} check(s) failed, {warnings} warning(s) — fix the items marked ✗ above.")
+        return 1
+    ok(f"All critical checks passed ({warnings} warning(s)).")
+    return 0
+
+
+def cmd_run(args) -> int:
+    cfg_path = find_config(args.config)
+    cfg = resolve_cfg(args)
+    target_dir = Path(args.pyphisher_dir).expanduser()
+    worker_url = require_value("worker_url", pick(args.worker_url, cfg, "worker_url"),
+                               "Run 'hexphish init --worker-url https://<worker>.workers.dev --ingest-token <token>' first.")
+    ingest_token = require_value("ingest_token", pick(args.ingest_token, cfg, "ingest_token"),
+                                 "Set ingest_token in hexphish.json or pass --ingest-token.")
+    plan = {
+        "pyphisher_dir": str(target_dir.resolve()),
+        "worker_url": worker_url,
+        "campaign": pick(args.campaign, cfg, "campaign"),
+        "target": pick(args.target, cfg, "target"),
+        "mode": "daemon" if args.no_patch else "patched",
+    }
+    if args.dry_run:
+        info("Dry run — nothing was started:")
+        for key, value in plan.items():
+            print(f"    {key}: {value or '-'}")
+        return 0
+
+    if not (target_dir / "pyphisher.py").is_file():
+        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        info(f"Cloning {args.repo} → {target_dir}")
+        if subprocess.call(["git", "clone", "--depth", "1", args.repo, str(target_dir)]) != 0:
+            raise IntegrationError("git clone failed — check the repo URL and network")
+
+    # Install/refresh the bridge and cloud config (also patches waiter() unless --no-patch).
+    if not args.skip_integrate:
+        info("Configuring PyPhisher integration…")
+        result = integrate(
+            target_dir, worker_url=worker_url, ingest_token=ingest_token,
+            campaign=plan["campaign"], target=plan["target"],
+            source=pick(args.source, cfg, "source") or "pyphisher",
+            admin_token=pick(args.admin_token, cfg, "admin_token"),
+            patch=not args.no_patch,
+        )
+        ok(f"Bridge ready: {result['bridge']}")
+    cloud_cfg = target_dir / "files" / "cloud.json"
+    env = os.environ.copy()
+    env["HEXPHISH_CONFIG"] = str(cloud_cfg)
+
+    stop = threading.Event()
+    daemon_state: dict = {}
+
+    def watcher() -> None:
+        from .daemon import run_daemon
+
+        def log(message: str) -> None:
+            print(f"  {message}", flush=True)
+
+        try:
+            daemon_state["result"] = run_daemon(
+                target_dir, config_path=str(cloud_cfg), interval=0.5, stop_event=stop, log=log
+            )
+        except Exception as exc:  # pragma: no cover - runtime safeguard
+            daemon_state["error"] = str(exc)
+
+    thread = None
+    if args.no_patch:
+        thread = threading.Thread(target=watcher, name="hexphish-watcher", daemon=True)
+        thread.start()
+        info("Watcher daemon started (zero-edit mode).")
+
+    cmd = [sys.executable, "pyphisher.py", "--noupdate"]
+    info(f"Starting PyPhisher in {target_dir} …")
+    if not args.daemon_only:
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(target_dir), env=env)
+            code = proc.wait()
+        except KeyboardInterrupt:
+            stop.set()
+            if thread:
+                thread.join(timeout=3)
+            print()
+            info("Stopped by user.")
+            return 130
+        except FileNotFoundError as exc:
+            raise IntegrationError(f"Could not start PyPhisher: {exc}")
+        stop.set()
+        if thread:
+            thread.join(timeout=5)
+        if daemon_state.get("error"):
+            warn(f"Watcher error: {daemon_state['error']}")
+        return int(code)
+    # --daemon-only: keep the watcher alive on its own
+    try:
+        while thread and thread.is_alive():
+            thread.join(timeout=0.5)
+    except KeyboardInterrupt:
+        stop.set()
+        print()
+        return 130
+    return 0
+
+
+def cmd_qr(args) -> int:
+    cfg = resolve_cfg(args)
+    base = require_value("worker_url", pick(args.worker_url, cfg, "worker_url"),
+                         "Pass --worker-url or run 'hexphish init'.")
+    campaign = pick(args.campaign, cfg, "campaign")
+    target = pick(args.target, cfg, "target")
+    links = build_links(base, campaign, target)
+    link = links["login"] if args.tool == "login" else (links["pixel"] if args.tool == "pixel" else links["click"])
+    if args.pretty and campaign:
+        link = base.rstrip("/") + "/c/" + urlparse.quote(campaign, safe="") + ("/" + urlparse.quote(target, safe="") if target else "")
+    qr_api = "https://api.qrserver.com/v1/create-qr-code/?size=600x600&margin=12&data=" + urlparse.quote(link, safe="")
+    print()
+    info(f"Link : {link}")
+    info(f"QR   : {qr_api}")
+    if args.output:
+        out = Path(args.output).expanduser()
+        if out.suffix.lower() != ".png":
+            out = out.with_suffix(".png")
+        try:
+            with urlrequest.urlopen(urlrequest.Request(qr_api, headers={"User-Agent": f"hexphish-cli/{__version__}"}), timeout=20) as resp:
+                data = resp.read()
+            out.write_bytes(data)
+            ok(f"Saved QR image ({len(data)} bytes) → {out.resolve()}")
+        except Exception as exc:
+            err(f"Could not download QR image: {exc}")
+            return 1
+    return 0
+
+
+def cmd_campaigns(args) -> int:
+    cfg = resolve_cfg(args)
+    base = require_value("worker_url", pick(args.worker_url, cfg, "worker_url"), "Set worker_url in config or pass --worker-url.")
+    token = require_value("admin_token", pick(args.admin_token, cfg, "admin_token"), "Set admin_token in config or pass --admin-token.")
+    action = args.action
+    if action == "list":
+        status, body, _ = http_request(base.rstrip("/") + "/api/campaigns", token=token, timeout=20)
+        data = json.loads(body.decode("utf-8"))
+        if args.json:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
+            return 0
+        campaigns = data.get("campaigns", [])
+        if not campaigns:
+            warn("No campaigns yet. Create one with: hexphish campaigns create --name payroll-q1")
+            return 0
+        for c in campaigns:
+            stats = c.get("stats", {})
+            print()
+            print(paint(f"{c['name']}", "1;36") + ("  (paused)" if not c.get("active") else "") + ("  [expired]" if c.get("expired") else ""))
+            print(f"    link   : {c.get('link') or base.rstrip('/') + '/c/' + urlparse.quote(c['name'], safe='')}")
+            print(f"    targets: {c.get('targets', 0)} · opens={stats.get('open', 0)} clicks={stats.get('click', 0)} creds={stats.get('credential', 0)} otp={stats.get('otp', 0)}")
+            if c.get("description"):
+                print(f"    desc   : {c['description']}")
+            if c.get("redirect_url"):
+                print(f"    redirect: {c['redirect_url']}")
+            print(f"    ingest : {c.get('ingest_token') or '-'}")
+        print()
+        return 0
+    if action == "create":
+        payload = {
+            "name": args.name,
+            "description": args.description or "",
+            "redirect_url": args.redirect_url or "",
+            "expires_at": args.expires_at or "",
+            "max_clicks": args.max_clicks or 0,
+            "one_time": bool(args.one_time),
+            "otp_mode": bool(args.otp_mode),
+            "template": args.template or "",
+            "active": not args.inactive,
+        }
+        status, body, _ = http_request(base.rstrip("/") + "/api/campaigns", method="POST", token=token, json_body=payload, timeout=20)
+        data = json.loads(body.decode("utf-8"))
+        ok(f"Campaign ready: {data['campaign']['name']}")
+        info(f"Link: {base.rstrip('/')}/c/{urlparse.quote(data['campaign']['name'], safe='')}")
+        info(f"Per-campaign ingest token: {data['campaign'].get('ingest_token') or '-'}")
+        return 0
+    if action == "delete":
+        name = require_value("name", args.name or "", "Pass --name <campaign>.")
+        status, body, _ = http_request(base.rstrip("/") + "/api/campaigns/" + urlparse.quote(name, safe=""), method="DELETE", token=token, timeout=20)
+        data = json.loads(body.decode("utf-8"))
+        ok(f"Deleted campaign '{name}' (targets removed: {data.get('deleted', 0)})")
+        return 0
+    raise IntegrationError("unknown action; use list, create or delete")
+
+
+def cmd_stats(args) -> int:
+    cfg = resolve_cfg(args)
+    base = require_value("worker_url", pick(args.worker_url, cfg, "worker_url"), "Set worker_url in config or pass --worker-url.")
+    token = require_value("admin_token", pick(args.admin_token, cfg, "admin_token"), "Set admin_token in config or pass --admin-token.")
+    params = {}
+    if args.campaign:
+        params["campaign"] = args.campaign
+    if args.days:
+        params["days"] = str(args.days)
+    url = base.rstrip("/") + "/api/analytics" + ("?" + urlparse.urlencode(params) if params else "")
+    status, body, _ = http_request(url, token=token, timeout=20)
+    data = json.loads(body.decode("utf-8"))
+    if args.json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    totals = data.get("totals", {})
+    funnel = data.get("funnel", {})
+    print()
+    info(f"Range: {data.get('range')} · campaign: {data.get('campaign')}")
+    info(f"Events: total={totals.get('total', 0)} creds={totals.get('credential', 0)} otp={totals.get('otp', 0)} clicks={totals.get('click', 0)} opens={totals.get('open', 0)} visits={totals.get('visit', 0)}")
+    opens = funnel.get("opens", 0)
+    conv = f"{(funnel.get('credentials', 0) / opens * 100):.1f}%" if opens else "-"
+    info(f"Funnel: targets={funnel.get('targets', 0)} opens={opens} clicks={funnel.get('clicks', 0)} creds={funnel.get('credentials', 0)} otp={funnel.get('otp', 0)} · open→cred {conv}")
+    for title, key, label in [("Top countries", "countries", "country"), ("Browsers", "browsers", "browser"), ("Devices", "devices", "device"), ("Variants", "variants", "variant")]:
+        rows = data.get(key) or []
+        if rows:
+            print(f"  {paint(title, '36')}: " + ", ".join(f"{r.get(label) or '(none)'}={r.get('n')}" for r in rows[:6]))
+    print()
+    return 0
+
+
+def cmd_telegram(args) -> int:
+    bot_token = (args.bot_token or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    if not bot_token:
+        raise IntegrationError("Telegram bot token missing. Pass --bot-token or export TELEGRAM_BOT_TOKEN.")
+    cfg = resolve_cfg(args)
+    action = args.action
+    if action == "info":
+        status, body, _ = http_request(f"https://api.telegram.org/bot{bot_token}/getWebhookInfo", timeout=20)
+        print(json.dumps(json.loads(body.decode("utf-8")), indent=2, ensure_ascii=False))
+        return 0
+    if action == "delete":
+        status, body, _ = http_request(f"https://api.telegram.org/bot{bot_token}/deleteWebhook", method="POST", json_body={}, timeout=20)
+        print(json.dumps(json.loads(body.decode("utf-8")), indent=2, ensure_ascii=False))
+        return 0
+    if action == "set":
+        base = require_value("worker_url", pick(args.worker_url, cfg, "worker_url"), "Set worker_url in config or pass --worker-url.")
+        payload = {"url": base.rstrip("/") + "/telegram/webhook", "allowed_updates": ["message", "edited_message"]}
+        secret = (args.secret or os.environ.get("TELEGRAM_WEBHOOK_SECRET") or "").strip()
+        if secret:
+            payload["secret_token"] = secret
+        status, body, _ = http_request(f"https://api.telegram.org/bot{bot_token}/setWebhook", method="POST", json_body=payload, timeout=20)
+        data = json.loads(body.decode("utf-8"))
+        if data.get("ok"):
+            ok(f"Telegram webhook set → {payload['url']}")
+            if not secret:
+                warn("No TELEGRAM_WEBHOOK_SECRET provided — set it on the Worker and re-run with --secret for verified calls.")
+        else:
+            err(f"Telegram rejected the webhook: {data}")
+            return 1
+        return 0
+    raise IntegrationError("unknown action; use set, info or delete")
+
+
 # ---------------------------------------------------------------- parser
 
 
@@ -550,6 +925,67 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("version", help="Show version")
     p.set_defaults(func=cmd_version)
+
+
+    p = sub.add_parser("doctor", parents=[common], help="Check config, Worker connectivity, tokens, binaries and PyPhisher setup")
+    p.add_argument("--pyphisher-dir", default="./pyphisher")
+    p.add_argument("--offline", action="store_true", help="Skip network probes")
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("run", parents=[common], help="One command: clone/configure PyPhisher, start tunnel app and sync captures")
+    p.add_argument("--pyphisher-dir", default="./pyphisher")
+    p.add_argument("--worker-url")
+    p.add_argument("--ingest-token")
+    p.add_argument("--admin-token")
+    p.add_argument("--campaign")
+    p.add_argument("--target")
+    p.add_argument("--source", default="pyphisher")
+    p.add_argument("--repo", default="https://github.com/KasRoudra2/PyPhisher.git")
+    p.add_argument("--no-patch", action="store_true", help="Do not edit pyphisher.py; run the watcher daemon instead")
+    p.add_argument("--skip-integrate", action="store_true", help="Reuse existing files/cloud.json and bridge")
+    p.add_argument("--daemon-only", action="store_true", help="Only run the watcher daemon (requires --no-patch)")
+    p.add_argument("--dry-run", action="store_true", help="Print the plan and exit")
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("qr", parents=[common], help="Generate a QR code link/image for a tracked link")
+    p.add_argument("--worker-url")
+    p.add_argument("--campaign")
+    p.add_argument("--target", default="")
+    p.add_argument("--tool", choices=["click", "login", "pixel"], default="click")
+    p.add_argument("--pretty", action="store_true", help="Use /c/<campaign>/<target> pretty URL")
+    p.add_argument("--output", "-o", help="Download the QR PNG to this path")
+    p.set_defaults(func=cmd_qr)
+
+    p = sub.add_parser("campaigns", parents=[common], help="Manage cloud campaigns (list/create/delete)")
+    p.add_argument("action", choices=["list", "create", "delete"])
+    p.add_argument("--worker-url")
+    p.add_argument("--admin-token")
+    p.add_argument("--name")
+    p.add_argument("--description")
+    p.add_argument("--redirect-url")
+    p.add_argument("--expires-at", help="ISO datetime or YYYY-MM-DD")
+    p.add_argument("--max-clicks", type=int, default=0)
+    p.add_argument("--one-time", action="store_true")
+    p.add_argument("--otp-mode", action="store_true")
+    p.add_argument("--template", choices=["", "oauth", "custom"])
+    p.add_argument("--inactive", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_campaigns)
+
+    p = sub.add_parser("stats", parents=[common], help="Show funnel, breakdowns and conversion from the cloud analytics API")
+    p.add_argument("--worker-url")
+    p.add_argument("--admin-token")
+    p.add_argument("--campaign")
+    p.add_argument("--days", type=int, default=0)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("telegram", parents=[common], help="Manage the Telegram bot webhook (set/info/delete)")
+    p.add_argument("action", choices=["set", "info", "delete"])
+    p.add_argument("--worker-url")
+    p.add_argument("--bot-token")
+    p.add_argument("--secret", help="TELEGRAM_WEBHOOK_SECRET value (or env)")
+    p.set_defaults(func=cmd_telegram)
 
     return parser
 

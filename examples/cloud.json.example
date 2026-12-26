@@ -5,6 +5,7 @@
   "campaign": "camp-1",
   "target": "demo",
   "source": "pyphisher",
+  "variant": "",
   "enabled": true,
   "queue_path": "",
   "flush_interval": 15

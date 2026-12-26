@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Deploy the HexPhish Cloud Worker + D1 database.
+# Deploy the HexPhish Cloud v2 Worker + D1 database.
 #
 # Required env:
 #   CLOUDFLARE_API_TOKEN   API token with Workers Scripts:Edit + D1:Edit
 #   CLOUDFLARE_ACCOUNT_ID  Cloudflare account ID
 #   ADMIN_TOKEN            dashboard password (pick a long random string)
-# Optional env:
-#   INGEST_TOKEN           write-only token for POST /api/ingest
-#                          (defaults to ADMIN_TOKEN when unset)
+# Optional env (all uploaded as Worker secrets when set):
+#   INGEST_TOKEN             write-only token for POST /api/ingest
+#                            (defaults to ADMIN_TOKEN when unset)
+#   VIEWER_TOKEN             read-only dashboard/API token
+#   DATA_KEY                 base64 32-byte key -> AES-256-GCM encryption at rest
+#                            (generate: openssl rand -base64 32)
+#   TELEGRAM_BOT_TOKEN       Telegram bot token for alerts + /commands
+#   TELEGRAM_CHAT_ID         allowed Telegram chat id
+#   TELEGRAM_WEBHOOK_SECRET  secret validated on /telegram/webhook
+#   NOTIFY_WEBHOOK           Discord/Slack/Sheets/generic webhook URL
+#   TURNSTILE_SECRET         Cloudflare Turnstile server secret
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -38,15 +46,27 @@ else
   echo "Saved database_id=$DB_ID in wrangler.toml"
 fi
 
-echo "Uploading ADMIN_TOKEN secret..."
-printf '%s' "$ADMIN_TOKEN" | $WRANGLER secret put ADMIN_TOKEN
+put_secret() {
+  local name="$1" value="$2"
+  echo "Uploading $name secret..."
+  printf '%s' "$value" | $WRANGLER secret put "$name" >/dev/null
+}
+
+put_secret ADMIN_TOKEN "$ADMIN_TOKEN"
 
 if [ -n "${INGEST_TOKEN:-}" ]; then
-  echo "Uploading INGEST_TOKEN secret..."
-  printf '%s' "$INGEST_TOKEN" | $WRANGLER secret put INGEST_TOKEN
+  put_secret INGEST_TOKEN "$INGEST_TOKEN"
 else
   echo "INGEST_TOKEN not set — /api/ingest will accept ADMIN_TOKEN."
 fi
+
+for name in VIEWER_TOKEN DATA_KEY TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID \
+            TELEGRAM_WEBHOOK_SECRET NOTIFY_WEBHOOK TURNSTILE_SECRET; do
+  value="${!name:-}"
+  if [ -n "$value" ]; then
+    put_secret "$name" "$value"
+  fi
+done
 
 echo "Deploying Worker..."
 DEPLOY_OUT="$($WRANGLER deploy 2>&1)"
@@ -58,6 +78,14 @@ if [ -n "$URL" ]; then
   echo "Deployed: $URL"
   echo "Dashboard: $URL/admin?token=$ADMIN_TOKEN"
   echo "Test page: $URL/login?c=test&u=demo"
+  echo
+  echo "Next steps:"
+  echo "  1. Open the dashboard, rotate the viewer token (Settings) if you want read-only access."
+  echo "  2. Create a campaign in the dashboard or: hexphish campaigns create --name payroll-q1"
+  echo "  3. Wire PyPhisher: hexphish init --worker-url $URL --ingest-token <INGEST_TOKEN>"
+  if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+    echo "  4. Point Telegram to the bot: hexphish telegram set --worker-url $URL --bot-token <token> --secret <secret>"
+  fi
 else
   echo "Deployed. Open the Workers dashboard to find your workers.dev URL."
   echo "Dashboard: https://<your-worker>.workers.dev/admin?token=$ADMIN_TOKEN"
