@@ -218,6 +218,22 @@ class CliV2Tests(unittest.TestCase):
             self.assertIn("open→cred", out)
             self.assertIn("Top countries", out)
 
+            # events accepts the new v2 kinds and prints the OTP column
+            self.state.add_event({"kind": "otp", "campaign": "payroll-q1", "username": "a@example.com", "otp": "482913"})
+            self.state.add_event({"kind": "fp", "campaign": "payroll-q1", "fp": "fp_0123456789abcdef"})
+            code, out, err = run_cli("events", "--kind", "otp", "--json")
+            self.assertEqual(code, 0, err)
+            payload = json.loads(out)
+            self.assertEqual([e["kind"] for e in payload["events"]], ["otp"])
+            code, out, err = run_cli("events", "--kind", "fp", "--json")
+            self.assertEqual(code, 0, err)
+            self.assertEqual([e["kind"] for e in json.loads(out)["events"]], ["fp"])
+            code, out, err = run_cli("events")
+            self.assertEqual(code, 0, err)
+            self.assertIn("OTP", out)
+            self.assertIn("482913", out)
+            self.assertIn("OTP=1", out)
+
             # QR (no download)
             code, out, _ = run_cli("qr", "--campaign", "payroll-q1", "--target", "alice@example.com")
             self.assertEqual(code, 0)

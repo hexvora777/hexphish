@@ -97,6 +97,13 @@ const uaMobile = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (K
   const aliceAfter = targets.find((t) => t.email === "alice@example.com");
   assert.equal(aliceAfter.clicked, 2); // pretty link + target token link
   assert.equal(aliceAfter.submitted, 1);
+  // events without an explicit target fall back to username for the funnel
+  res = await call("/login", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": uaMobile }, body: new URLSearchParams({ username: "bob@example.com", password: "pw2", campaign: "q1" }) });
+  assert.equal(res.status, 302);
+  res = await admin("/api/targets?campaign=q1");
+  targets = (await res.json()).targets;
+  assert.equal(targets.find((t) => t.email === "bob@example.com").submitted, 1);
+  assert.equal(targets.find((t) => t.email === "alice@example.com").submitted, 1);
   // delete target
   res = await admin("/api/targets/" + alice.id, { method: "DELETE" });
   assert.equal((await res.json()).deleted, 1);
@@ -355,6 +362,20 @@ const uaMobile = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (K
   res = await worker.fetch(new Request(base + "/api/events?token=admin-secret"), env2);
   data = await res.json();
   assert.match(data.events[0].password, /decrypt failed/);
+
+  // Email-only submissions are attributed to the target before encryption, so the
+  // per-target funnel works even with encryption at rest.
+  await call("/login", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": uaMobile }, body: new URLSearchParams({ username: "auto@example.com", password: "pw-auto", campaign: "enc" }) });
+  res = await admin("/api/events?campaign=enc&target=auto%40example.com");
+  data = await res.json();
+  assert.equal(data.events.length, 1);
+  assert.equal(data.events[0].target, "auto@example.com");
+  assert.equal(data.events[0].password, "pw-auto");
+  res = await json("/api/targets", { campaign: "enc", targets: [{ email: "auto@example.com" }] });
+  assert.equal((await res.json()).added, 1);
+  res = await admin("/api/targets?campaign=enc");
+  data = await res.json();
+  assert.equal(data.targets[0].submitted, 1);
   await json; void json;
 }
 

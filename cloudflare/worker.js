@@ -780,9 +780,11 @@ export default {
       if (guard) return guard;
       const campaign = url.searchParams.get("campaign") || "";
       const targets = await listTargets(env, campaign);
+      // Per-target funnel: events without an explicit target fall back to the username
+      // (PyPhisher/CLI captures may identify the target only by the submitted email).
       const eventRows = campaign
-        ? await env.DB.prepare("SELECT target, kind, COUNT(*) AS n FROM events WHERE campaign = ? GROUP BY target, kind").bind(campaign).all()
-        : await env.DB.prepare("SELECT campaign, target, kind, COUNT(*) AS n FROM events GROUP BY campaign, target, kind").all();
+        ? await env.DB.prepare("SELECT CASE WHEN target != '' THEN target ELSE username END AS target, kind, COUNT(*) AS n FROM events WHERE campaign = ? GROUP BY target, kind").bind(campaign).all()
+        : await env.DB.prepare("SELECT campaign, CASE WHEN target != '' THEN target ELSE username END AS target, kind, COUNT(*) AS n FROM events GROUP BY campaign, target, kind").all();
       const map = {};
       for (const row of eventRows.results || []) {
         const key = (campaign ? "" : row.campaign + "\u0000") + row.target;

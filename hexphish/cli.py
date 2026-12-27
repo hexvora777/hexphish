@@ -391,7 +391,10 @@ def cmd_events(args) -> int:
     stats = data.get("stats", {})
     events = data.get("events", [])
     print()
-    info(f"Creds={stats.get('credential', 0)} Clicks={stats.get('click', 0)} Opens={stats.get('open', 0)} Visits={stats.get('visit', 0)} Total={stats.get('total', 0)}")
+    info(
+        f"Creds={stats.get('credential', 0)} OTP={stats.get('otp', 0)} Clicks={stats.get('click', 0)} "
+        f"Opens={stats.get('open', 0)} Visits={stats.get('visit', 0)} Total={stats.get('total', 0)}"
+    )
     if not events:
         warn("No events yet.")
         return 0
@@ -400,7 +403,7 @@ def cmd_events(args) -> int:
         text = str(value or "").replace("\n", " ").replace("\r", " ")
         return text if len(text) <= width else text[: width - 1] + "…"
 
-    header = ("ID", "TIME", "KIND", "SOURCE", "CAMPAIGN", "USERNAME", "PASSWORD", "IP")
+    header = ("ID", "TIME", "KIND", "SOURCE", "CAMPAIGN", "USERNAME", "PASSWORD", "OTP", "IP")
     rows = [
         (
             str(e.get("id", "")),
@@ -410,6 +413,7 @@ def cmd_events(args) -> int:
             clip(e.get("campaign", ""), 14),
             clip(e.get("username", ""), 26),
             clip(e.get("password", ""), 24),
+            clip(e.get("otp", ""), 12),
             clip(e.get("ip", ""), 15),
         )
         for e in events
@@ -904,7 +908,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--worker-url")
     p.add_argument("--admin-token")
     p.add_argument("--limit", type=int, default=50)
-    p.add_argument("--kind", choices=["credential", "click", "open", "visit"])
+    p.add_argument("--kind", choices=["credential", "otp", "click", "open", "visit", "fp"])
     p.add_argument("--campaign")
     p.add_argument("--source")
     p.add_argument("--json", action="store_true")

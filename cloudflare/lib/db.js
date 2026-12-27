@@ -173,8 +173,17 @@ export async function saveSettings(env, patch) {
 
 // ---------------------------------------------------------------- events
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function logEvent(env, request, row) {
   const cf = request.cf || {};
+  // Attribute events to a target even when the caller only supplied an email username
+  // (PyPhisher/CLI captures). Done before encryption so per-target funnels still work
+  // when encryption at rest is enabled.
+  const targetValue = clamp(
+    row.target || (EMAIL_RE.test(String(row.username || "").trim()) ? String(row.username).trim() : ""),
+    300
+  );
   const ip = clamp(row.ip || clientIp(request), 64);
   const ua = clamp(row.user_agent || request.headers.get("User-Agent") || "", 1024);
   const referer = clamp(row.referer || request.headers.get("Referer") || "", 2048);
@@ -201,7 +210,7 @@ export async function logEvent(env, request, row) {
     .bind(
       row.kind,
       clamp(row.campaign || "", 300),
-      clamp(row.target || "", 300),
+      targetValue,
       username,
       password,
       ip,
@@ -223,7 +232,7 @@ export async function logEvent(env, request, row) {
     id: result?.meta?.last_row_id ?? null,
     kind: row.kind,
     campaign: clamp(row.campaign || "", 300),
-    target: clamp(row.target || "", 300),
+    target: targetValue,
     username: clamp(row.username || "", 2000),
     password: clamp(row.password || "", 2000),
     otp: clamp(row.otp || "", 200),
