@@ -28,7 +28,7 @@ PyPhisher on phone ──► waiter() hook / watcher ──► offline SQLite qu
 | **Cloud capture** | Worker-hosted landing, OTP step and portal pages, 1×1 open pixel, click redirects, all stored in D1 forever (until retention purge). |
 | **PyPhisher bridge** | Idempotent + reversible `waiter()` patch **or** zero-edit watcher daemon; SQLite outbox with dedupe, exponential backoff, 401/403 guard; parses credentials **and OTP blocks**; syncs `otp`, `variant`, `fp`, `meta`. |
 | **Campaign & target manager** | Per-campaign settings (description, redirect, expiry, max clicks, one-time use, OTP step, template, active/paused, per-campaign ingest token), bulk target import (paste or CSV), per-target funnel (`opened → clicked → submitted → otp`), pretty links `/c/<campaign>/<token>`. |
-| **Link controls** | Expiry date, one-time links, max clicks, campaign pause, custom post-submit redirect, decoy URL for blocked traffic, pretty URLs. |
+| **Link controls** | Expiry date, one-time links, max clicks, campaign pause, custom post-submit redirect, decoy URL for blocked traffic, pretty URLs, **custom domain** (`public_url`) for generated links. |
 | **A/B template testing** | Built-in landing page, OAuth-consent template, OTP page, **and** full custom HTML editors for landing A/B, OTP, portal and OAuth pages with placeholders and an A/B split (`a`/`b`) stored on every event. |
 | **OTP flow** | Optional second step after login: `/login` → `/otp` → `/portal`, labelled per campaign. |
 | **Fingerprinting** | Invisible client script collects screen, timezone, locale, platform, cores, touch, GPU, canvas/WebGL hints and beacons to `/track/fp`; server hashes the device fingerprint and stores browser/OS/device breakdown. |
@@ -291,6 +291,28 @@ Set `DATA_KEY` to `openssl rand -base64 32`. Events are written with `encrypted=
 - Rotatable: `POST /api/viewer-token` (admin) generates and stores a new token in D1 settings and returns it once; old D1 viewer tokens stop working immediately. Dashboard Settings → **Rotate viewer token**.
 - Viewers can read events, exports, analytics, campaigns, targets and settings but every mutation returns `403`.
 
+### Custom domain (bring your own URL)
+
+Connect your own domain to the Worker so shared links use your hostname instead of `*.workers.dev`:
+
+1. Add the domain to Cloudflare (free plan) and point its nameservers to Cloudflare so DNS is managed there.
+2. Worker → **Settings → Domains & Routes → Add → Custom domain** → enter e.g. `secure.yourdomain.com` → Add domain. Cloudflare creates the DNS record and TLS certificate automatically (usually 1–3 minutes).
+3. Open `https://secure.yourdomain.com/admin?token=<ADMIN_TOKEN>` → **Settings → Public URL** → enter `https://secure.yourdomain.com` → **Save settings**.
+   All generated links (campaign links, Links/QR builder, copy buttons) now use the custom domain. The API equivalent is `POST /api/settings` with `{"public_url": "https://secure.yourdomain.com"}`.
+4. For CLI/QR output, point `worker_url` in `hexphish.json` at the custom domain too:
+
+```bash
+python3 hexphish.py init --force --worker-url https://secure.yourdomain.com \
+  --ingest-token "<INGEST_TOKEN>" --admin-token "<ADMIN_TOKEN>" --campaign camp-1 --target demo
+```
+
+Notes:
+
+- Only `http(s)://host[:port]` values are accepted for `public_url`; anything else falls back to the Worker URL.
+- The cron trigger (`17 3 * * *`) is configured by `wrangler.toml` / `deploy.sh`; if you deployed from the dashboard editor, add it manually under **Settings → Triggers → Cron Triggers**.
+- A root domain (`https://yourdomain.com/c/...`) works too as long as the domain (or subdomain) is routed to the Worker.
+- The same routes/pages work unchanged on the custom domain — `/login`, `/c/<campaign>/<token>`, `/otp`, `/track/*`, `/api/*`, `/admin`.
+
 ---
 
 ## Cloud API (Worker)
@@ -371,6 +393,7 @@ Event kinds: `credential`, `otp`, `click`, `open`, `visit`, `fp`. Sources: `work
 | `webhook_url` | `` | Discord/Slack/generic/Sheets webhook. |
 | `viewer_token` | `` | D1 viewer token (never returned; rotate via `/api/viewer-token`). |
 | `report_title`, `report_notes` | `` | PDF report header/notes. |
+| `public_url` | `` | Custom domain (e.g. `https://secure.yourdomain.com`) used for generated links in the dashboard and `/api/campaigns`. Empty or invalid → Worker URL. |
 
 Custom landing/OAuth/portal/OTP templates must include a form posting to `/login` (or `/otp`) with `username`, `password` (or `otp`) fields — use `{{pixel_url}}`, `{{turnstile}}`, and the auto-injected `#fpField` script. The settings UI table is the source of truth if keys change.
 

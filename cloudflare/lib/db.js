@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS = {
   viewer_token: "",
   report_title: "HexPhish Engagement Report",
   report_notes: "",
+  public_url: "",
 };
 
 export const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS);

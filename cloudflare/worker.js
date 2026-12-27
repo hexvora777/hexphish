@@ -722,12 +722,14 @@ export default {
       const targetCounts = await env.DB.prepare("SELECT campaign, COUNT(*) AS n FROM targets GROUP BY campaign").all();
       const tmap = {};
       for (const row of targetCounts.results || []) tmap[row.campaign] = Number(row.n);
+      const customBase = String(settings.public_url || "").trim().replace(/\/+$/, "");
+      const publicBase = /^https?:\/\/[^\s/]+/i.test(customBase) ? customBase : url.origin;
       const enriched = campaigns.map((c) => ({
         ...c,
         stats: map[c.name] || {},
         targets: tmap[c.name] || 0,
         expired: isCampaignExpired(c),
-        link: url.origin + "/c/" + encodeURIComponent(c.name),
+        link: publicBase + "/c/" + encodeURIComponent(c.name),
       }));
       return noStoreJson({ campaigns: enriched, role });
     }

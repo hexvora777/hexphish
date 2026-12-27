@@ -31,6 +31,7 @@ export const APP_JS = String.raw`(function () {
     try { var d = new Date(iso); return isNaN(d.getTime()) ? iso : d.toLocaleString(); } catch (e) { return iso; }
   }
   function clip(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+  function escHtml(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]; }); }
   function copyText(text, okMsg) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () { toast(okMsg || "Copied"); }, function () { fallbackCopy(text, okMsg); });
@@ -221,8 +222,12 @@ export const APP_JS = String.raw`(function () {
   }
 
   // ---------------------------------------------------------------- campaigns & targets
+  function publicBase() {
+    var custom = String((state.settings && state.settings.public_url) || "").trim().replace(/\/+$/, "");
+    return /^https?:\/\/[^\s/]+/i.test(custom) ? custom : location.origin;
+  }
   function campaignLink(name, target) {
-    return location.origin + "/c/" + encodeURIComponent(name) + (target ? "/" + encodeURIComponent(target) : "");
+    return publicBase() + "/c/" + encodeURIComponent(name) + (target ? "/" + encodeURIComponent(target) : "");
   }
   function renderCampaignSelects() {
     var tg = $("tgCampaign"), list = $("lkCampaignList");
@@ -487,18 +492,19 @@ export const APP_JS = String.raw`(function () {
   }
   function buildWorkLink(c, u, tool, fmt) {
     var q = "c=" + encodeURIComponent(c) + "&u=" + encodeURIComponent(u);
+    var origin = publicBase();
     if (fmt === "pretty" && c && tool !== "pixel") {
-      var base = location.origin + "/c/" + encodeURIComponent(c) + (u ? "/" + encodeURIComponent(u) : "");
+      var base = origin + "/c/" + encodeURIComponent(c) + (u ? "/" + encodeURIComponent(u) : "");
       if (tool === "login") base += "?direct=1";
       return base;
     }
-    if (tool === "login") return location.origin + "/login?" + q;
-    if (tool === "pixel") return location.origin + "/track/open.gif?" + q;
-    return location.origin + "/track/click?" + q;
+    if (tool === "login") return origin + "/login?" + q;
+    if (tool === "pixel") return origin + "/track/open.gif?" + q;
+    return origin + "/track/click?" + q;
   }
   function updateQuickGen() {
     var c = $("genCampaign").value.trim(), u = $("genTarget").value.trim();
-    var link = location.origin + "/track/click?c=" + encodeURIComponent(c) + "&u=" + encodeURIComponent(u);
+    var link = publicBase() + "/track/click?c=" + encodeURIComponent(c) + "&u=" + encodeURIComponent(u);
     $("genLink").value = link;
     $("openLogin").href = "/login?c=" + encodeURIComponent(c) + "&u=" + encodeURIComponent(u);
     var box = $("qrBox");
@@ -509,7 +515,7 @@ export const APP_JS = String.raw`(function () {
     var tool = $("lkTool").value, fmt = $("lkFormat").value;
     var link = buildWorkLink(c, u, tool, fmt);
     $("lkOut").value = link;
-    $("lkPixel").value = '<img src="' + location.origin + "/track/open.gif?c=" + encodeURIComponent(c) + "&u=" + encodeURIComponent(u) + '" width="1" height="1" alt="">';
+    $("lkPixel").value = '<img src="' + publicBase() + "/track/open.gif?c=" + encodeURIComponent(c) + "&u=" + encodeURIComponent(u) + '" width="1" height="1" alt="">';
     var previewCamp = c || "test";
     $("lkPreview").href = "/login?c=" + encodeURIComponent(previewCamp) + "&u=" + encodeURIComponent(u || "preview");
     var box = $("lkQr"); box.textContent = "";
@@ -538,6 +544,7 @@ export const APP_JS = String.raw`(function () {
   function fillSettings() {
     var s = state.settings;
     $("setTitle").value = s.site_title || "";
+    $("setPublicUrl").value = s.public_url || "";
     $("setDecoy").value = s.decoy_url || "";
     $("setRate").value = s.rate_limit_per_min || "0";
     $("setRetention").value = s.retention_days || "0";
@@ -561,6 +568,7 @@ export const APP_JS = String.raw`(function () {
       "<p>Bot commands: <code>/latest [n]</code>, <code>/stats</code>, <code>/campaigns</code>, <code>/export csv|json</code>, <code>/clear confirm</code>, <code>/purge</code>, <code>/help</code>. Alerts fire for kinds: <code>" + (state.settings.notify_kinds || "credential,otp") + "</code>.</p>" +
       "<p>Discord: paste a channel webhook URL above (or set <code>NOTIFY_WEBHOOK</code> secret). Google Sheets: deploy an Apps Script <code>doPost</code> web app and paste its URL. Anything else receives JSON.</p>";
     $("cloudStatus").innerHTML = "<p>Worker URL: <code>" + location.origin + "</code></p>" +
+      (s.public_url ? "<p>Public URL for generated links: <code>" + escHtml(s.public_url) + "</code></p>" : "<p>Public URL: not set (generated links use the Worker URL — set a custom domain above to change them).</p>") +
       "<p>Role: <b>" + state.role + "</b>" + (state.settings.encryption_at_rest ? " · AES-256-GCM encryption at rest is <b>enabled</b> (DATA_KEY set)" : " · encryption at rest is off (set DATA_KEY secret to enable)") + "</p>" +
       "<p>Retention: " + (Number(state.settings.retention_days || 0) > 0 ? "events older than " + state.settings.retention_days + " days are purged (cron + manual)" : "keep forever") + " · rate limit: " + (Number(state.settings.rate_limit_per_min || 0) || "off") + "/min · A/B: " + (state.settings.ab_test === "1" ? "on" : "off") + "</p>" +
       "<p>Telegram env secrets are read from the Worker; alerts show up here only after you configure them.</p>";
@@ -580,7 +588,7 @@ export const APP_JS = String.raw`(function () {
     if (!isAdmin()) return;
     try {
       await api("/api/settings", { method: "POST", body: {
-        site_title: $("setTitle").value, decoy_url: $("setDecoy").value,
+        site_title: $("setTitle").value, public_url: $("setPublicUrl").value.trim(), decoy_url: $("setDecoy").value,
         rate_limit_per_min: $("setRate").value, retention_days: $("setRetention").value,
         turnstile_site_key: $("setTurnstileKey").value, turnstile_secret: $("setTurnstileSecret").value,
         block_bots: $("setBots").checked, cloak_mobile_only: $("setCloak").checked,

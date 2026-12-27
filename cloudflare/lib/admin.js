@@ -244,6 +244,7 @@ export function adminShell() {
       <h3>General &amp; security</h3>
       <div class="grid2">
         <div><label>Site title (shown on landing pages)</label><input id="setTitle"></div>
+        <div><label>Public URL (custom domain for generated links, optional)</label><input id="setPublicUrl" placeholder="https://secure.yourdomain.com"></div>
         <div><label>Decoy / safe redirect URL</label><input id="setDecoy" placeholder="https://example.com/"></div>
         <div><label>Rate limit per IP per minute (0 = off)</label><input id="setRate" type="number" min="0"></div>
         <div><label>Auto-purge events after N days (0 = keep forever)</label><input id="setRetention" type="number" min="0"></div>

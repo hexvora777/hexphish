@@ -50,7 +50,7 @@ const uaMobile = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (K
   assert.match(res.headers.get("Content-Type"), /css/);
   res = await call("/admin");
   const shell = await res.text();
-  for (const word of ["Captures", "Campaigns", "Analytics", "Templates", "Settings", "manifest.webmanifest"]) assert.ok(shell.includes(word), word);
+  for (const word of ["Captures", "Campaigns", "Analytics", "Templates", "Settings", "manifest.webmanifest", "Public URL"]) assert.ok(shell.includes(word), word);
 }
 
 // ---------------------------------------------------------------- 2. campaigns, pretty links, link controls
@@ -301,6 +301,20 @@ const uaMobile = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (K
   res = await admin("/api/settings");
   data = await res.json();
   assert.equal(data.settings.turnstile_secret_set, true);
+
+  // public_url (custom domain) is used for generated campaign links; invalid values fall back
+  await json("/api/settings", { public_url: "https://secure.example.org/" });
+  res = await admin("/api/settings");
+  assert.equal((await res.json()).settings.public_url, "https://secure.example.org/");
+  await json("/api/campaigns", { name: "pubcamp" });
+  res = await admin("/api/campaigns");
+  let pub = (await res.json()).campaigns.find((c) => c.name === "pubcamp");
+  assert.equal(pub.link, "https://secure.example.org/c/pubcamp");
+  await json("/api/settings", { public_url: "javascript:alert(1)" });
+  res = await admin("/api/campaigns");
+  pub = (await res.json()).campaigns.find((c) => c.name === "pubcamp");
+  assert.equal(pub.link, base + "/c/pubcamp");
+  await json("/api/settings", { public_url: "" });
 
   // rotate viewer token
   res = await admin("/api/viewer-token", { method: "POST" });
