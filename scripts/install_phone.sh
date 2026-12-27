@@ -35,8 +35,15 @@ python3 hexphish.py integrate \
   --campaign "$CAMPAIGN" \
   --target "$TARGET"
 
+echo "[*] Preparing PyPhisher website templates (~/.websites)…"
+if [ -f pyphisher/files/version.txt ]; then
+  python3 hexphish.py websites --pyphisher-dir ./pyphisher || \
+    echo "[!] Template download failed — run 'python3 hexphish.py websites' again when online."
+fi
+
 echo
 echo "[✓] Setup complete."
-echo "    Run PyPhisher:  cd pyphisher && python3 pyphisher.py --noupdate"
+echo "    Run HexPhish:   python3 hexphish.py run      (starts PyPhisher + cloud sync)"
+echo "    Or PyPhisher:   cd pyphisher && python3 pyphisher.py --noupdate"
 echo "    Dashboard:      ${WORKER_URL%/}/admin?token=<ADMIN_TOKEN>"
 echo "    Local check:    python3 hexphish.py status"

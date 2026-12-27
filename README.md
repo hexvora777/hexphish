@@ -440,7 +440,8 @@ cd pyphisher && python3 pyphisher.py --noupdate   # or: python3 hexphish.py run
 ```
 
 - On Android, keep mobile hotspot enabled while PyPhisher runs (Cloudflared needs it per PyPhisher's README).
-- First PyPhisher run downloads the template archive (~900 MB) and the tunnelers.
+- `hexphish run` prepares PyPhisher's website templates automatically (and `hexphish websites` does it standalone). This works around upstream PyPhisher v2.1 pointing at a missing `websites.zip` release asset: HexPhish falls back to the published archive, extracts it to `~/.websites`, generates `templates.json` when missing (grouping `*_otp` folders into their base template) and stamps `version.txt` so PyPhisher skips its broken download. Tunnelers (`cloudflared`, `loclx`) are still downloaded by PyPhisher on first run.
+- Termux/Android Python reports `platform.uname().system == "Android"`; upstream PyPhisher exits with "Device not supported!". `hexphish integrate` / `run` patch that check (Android → Linux) together with the bridge hooks.
 - Use `--noupdate` so PyPhisher's self-updater doesn't overwrite the injected hooks. The watcher daemon (`--no-patch` + `daemon`) is immune to updates.
 - Captured data is stored both locally (PyPhisher's `creds.txt`, `/sdcard/.creds.txt`) and in Cloudflare D1.
 - Add the dashboard to your home screen for one-tap access from anywhere; you can share a link into HexPhish to prefill the link builder.

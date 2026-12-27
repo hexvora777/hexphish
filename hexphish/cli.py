@@ -23,6 +23,7 @@ from . import __author__, __repo__, __version__
 from .bridge import Bridge, Queue, load_config, VERSION as BRIDGE_VERSION
 from .daemon import run_daemon
 from .patcher import IntegrationError, integrate, revert
+from .sites import SitesError, ensure_websites
 
 BANNER = r"""
  ██╗  ██╗███████╗██╗  ██╗██████╗ ██╗  ██╗██╗███████╗██╗  ██╗
@@ -590,6 +591,28 @@ def cmd_doctor(args) -> int:
     return 0
 
 
+def cmd_websites(args) -> int:
+    target_dir = Path(args.pyphisher_dir).expanduser()
+    if not (target_dir / "pyphisher.py").is_file():
+        raise IntegrationError(
+            f"pyphisher.py not found in {target_dir} — run 'hexphish run' or clone PyPhisher first"
+        )
+    try:
+        result = ensure_websites(
+            target_dir,
+            sites_dir=args.sites_dir or None,
+            log=lambda message: print(message, flush=True),
+            force=args.force,
+        )
+    except SitesError as exc:
+        raise IntegrationError(str(exc)) from exc
+    if result.get("skipped"):
+        ok(f"Website templates already ready: {result['templates']} templates in {result['sites_dir']}")
+    else:
+        ok(f"Website templates ready: {result['templates']} templates in {result['sites_dir']}")
+    return 0
+
+
 def cmd_run(args) -> int:
     cfg_path = find_config(args.config)
     cfg = resolve_cfg(args)
@@ -628,6 +651,15 @@ def cmd_run(args) -> int:
             patch=not args.no_patch,
         )
         ok(f"Bridge ready: {result['bridge']}")
+    # Prepare PyPhisher website templates (works around upstream's missing v2.1 asset).
+    if not getattr(args, "skip_sites", False) and (target_dir / "files" / "version.txt").is_file():
+        try:
+            sites_result = ensure_websites(target_dir, log=lambda message: print(message, flush=True))
+            if not sites_result.get("skipped"):
+                ok(f"Website templates ready: {sites_result['templates']} templates")
+        except SitesError as exc:
+            warn(f"Website templates not prepared: {exc}")
+            info("PyPhisher will try its own download (may fail if the upstream asset is missing).")
     cloud_cfg = target_dir / "files" / "cloud.json"
     env = os.environ.copy()
     env["HEXPHISH_CONFIG"] = str(cloud_cfg)
@@ -936,6 +968,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--offline", action="store_true", help="Skip network probes")
     p.set_defaults(func=cmd_doctor)
 
+    p = sub.add_parser("websites", parents=[common], help="Download/prepare PyPhisher website templates (~/.websites)")
+    p.add_argument("--pyphisher-dir", default="./pyphisher")
+    p.add_argument("--sites-dir", default="", help="Override template directory (default: ~/.websites)")
+    p.add_argument("--force", action="store_true", help="Re-download even if templates are already present")
+    p.set_defaults(func=cmd_websites)
+
     p = sub.add_parser("run", parents=[common], help="One command: clone/configure PyPhisher, start tunnel app and sync captures")
     p.add_argument("--pyphisher-dir", default="./pyphisher")
     p.add_argument("--worker-url")
@@ -947,6 +985,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default="https://github.com/KasRoudra2/PyPhisher.git")
     p.add_argument("--no-patch", action="store_true", help="Do not edit pyphisher.py; run the watcher daemon instead")
     p.add_argument("--skip-integrate", action="store_true", help="Reuse existing files/cloud.json and bridge")
+    p.add_argument("--skip-sites", action="store_true", help="Do not prepare PyPhisher website templates")
     p.add_argument("--daemon-only", action="store_true", help="Only run the watcher daemon (requires --no-patch)")
     p.add_argument("--dry-run", action="store_true", help="Print the plan and exit")
     p.set_defaults(func=cmd_run)
