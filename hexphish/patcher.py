@@ -79,13 +79,38 @@ def _insert_hook(text: str, assignment_line: str, method: str, variable: str) ->
     return text, False
 
 
+def _patch_android_platform(text: str) -> tuple[str, bool]:
+    """Make PyPhisher's OS check accept Android/Termux.
+
+    Python in Termux (and Android app terminals such as AntiGem) reports
+    ``platform.uname().system == "Android"`` instead of ``"Linux"``, so upstream
+    PyPhisher exits with "Device not supported!" before starting its server.
+    Android is Linux underneath, so normalise the platform name for the check.
+    """
+    if "HexPhish: Android" in text:
+        return text, False
+    pattern = re.compile(r"^([ \t]*)platform\s*=\s*osinfo\.system\.lower\(\)[ \t]*$", re.M)
+    match = pattern.search(text)
+    if not match:
+        return text, False
+    indent = match.group(1)
+    replacement = (
+        f"{indent}platform = osinfo.system.lower()\n"
+        f"{indent}if \"android\" in platform:\n"
+        f"{indent}    platform = \"linux\"  # HexPhish: Android reports 'Android' from uname()\n"
+    )
+    return text[:match.start()] + replacement + text[match.end():], True
+
+
 def patch_text(text: str) -> tuple[str, dict]:
     """Inject the bridge bootstrap + waiter() hooks into PyPhisher source text."""
-    info = {"bootstrap": False, "visit_hook": False, "credential_hook": False}
+    info = {"bootstrap": False, "visit_hook": False, "credential_hook": False, "android_fix": False}
 
     stripped = _BLOCK_RE.sub("", text, count=1)
     if stripped != text:
         text = stripped
+
+    text, info["android_fix"] = _patch_android_platform(text)
 
     if "# Color snippets" in text:
         text = text.replace("# Color snippets", _BOOTSTRAP + "# Color snippets", 1)

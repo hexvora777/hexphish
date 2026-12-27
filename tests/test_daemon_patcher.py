@@ -75,6 +75,25 @@ class PatcherTests(unittest.TestCase):
         self.assertEqual(twice.count(MARK_BEGIN), 1)
         compile(twice, "pyphisher.py", "exec")
 
+    def test_patch_text_normalizes_android_platform(self):
+        source = SAMPLE_PYPHISHER + '''
+# Installing packages and downloading tunnelers
+def requirements():
+    osinfo = uname()
+    platform = osinfo.system.lower()
+    architecture = osinfo.machine
+    if "linux" in platform:
+        pass
+'''
+        patched, info = patch_text(source)
+        self.assertTrue(info["android_fix"])
+        self.assertIn('    if "android" in platform:\n        platform = "linux"  # HexPhish: Android', patched)
+        compile(patched, "pyphisher.py", "exec")
+        again, info2 = patch_text(patched)
+        self.assertEqual(patched, again)
+        self.assertFalse(info2["android_fix"])
+        self.assertEqual(again.count("HexPhish: Android"), 1)
+
     def test_integrate_and_revert(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "pyphisher"
