@@ -8,7 +8,7 @@ compatibility_date = "2026-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "hexphish"
-database_id = "PUT_YOUR_DATABASE_ID_HERE"
+database_id = "4078b1a1-1ac0-467d-9a50-c4024d22b9c1"
 
 # Daily maintenance: purge events older than retention_days + stale rate-limit buckets.
 [triggers]
