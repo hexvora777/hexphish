@@ -102,15 +102,54 @@ def _patch_android_platform(text: str) -> tuple[str, bool]:
     return text[:match.start()] + replacement + text[match.end():], True
 
 
+def _patch_termux_detection(text: str) -> tuple[str, bool]:
+    """Detect Termux-style Android terminals (not only /data/data/com.termux).
+
+    PyPhisher only enables its ``termux-chroot`` wrapper for cloudflared/loclx
+    when ``/data/data/com.termux/files/home`` exists. Android app terminals such
+    as AntiGem keep the same layout under a different package name; without
+    termux-chroot, cloudflared cannot resolve DNS (no /etc/resolv.conf).
+    """
+    if "HexPhish: Termux-like Android" in text:
+        return text, False
+    pattern = re.compile(r'^([ \t]*)if[ \t]+isdir\("/data/data/com\.termux/files/home"\)[ \t]*:[ \t]*$', re.M)
+    match = pattern.search(text)
+    if not match:
+        return text, False
+    indent = match.group(1)
+    replacement = (
+        f'{indent}_hx_termux_ok = isdir("/data/data/com.termux/files/home")\n'
+        f'{indent}if not _hx_termux_ok and "android" in uname().system.lower():\n'
+        f'{indent}    _hx_prefix = getenv("PREFIX") or ""\n'
+        f'{indent}    _hx_chroots = ([_hx_prefix + "/bin/termux-chroot"] if _hx_prefix else []) + [\n'
+        f'{indent}        home + "/../usr/bin/termux-chroot",\n'
+        f'{indent}        "/data/data/com.termux/files/usr/bin/termux-chroot",\n'
+        f'{indent}    ]\n'
+        f'{indent}    for _hx_candidate in _hx_chroots:\n'
+        f'{indent}        if isfile(_hx_candidate):\n'
+        f'{indent}            _hx_termux_ok = True\n'
+        f'{indent}            break\n'
+        f'{indent}if _hx_termux_ok:  # HexPhish: Termux-like Android\n'
+    )
+    return text[:match.start()] + replacement + text[match.end():], True
+
+
 def patch_text(text: str) -> tuple[str, dict]:
     """Inject the bridge bootstrap + waiter() hooks into PyPhisher source text."""
-    info = {"bootstrap": False, "visit_hook": False, "credential_hook": False, "android_fix": False}
+    info = {
+        "bootstrap": False,
+        "visit_hook": False,
+        "credential_hook": False,
+        "android_fix": False,
+        "termux_fix": False,
+    }
 
     stripped = _BLOCK_RE.sub("", text, count=1)
     if stripped != text:
         text = stripped
 
     text, info["android_fix"] = _patch_android_platform(text)
+    text, info["termux_fix"] = _patch_termux_detection(text)
 
     if "# Color snippets" in text:
         text = text.replace("# Color snippets", _BOOTSTRAP + "# Color snippets", 1)

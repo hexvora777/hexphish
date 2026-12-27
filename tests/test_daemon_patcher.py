@@ -94,6 +94,26 @@ def requirements():
         self.assertFalse(info2["android_fix"])
         self.assertEqual(again.count("HexPhish: Android"), 1)
 
+    def test_patch_text_detects_termux_like_android(self):
+        source = SAMPLE_PYPHISHER + '''
+if isdir("/data/data/com.termux/files/home"):
+    termux = True
+    cf_command = f"termux-chroot {cf_command}"
+    saved_file = "/sdcard/.creds.txt"
+else:
+    termux = False
+    saved_file = f"{home}/.creds.txt"
+'''
+        patched, info = patch_text(source)
+        self.assertTrue(info["termux_fix"])
+        self.assertIn("HexPhish: Termux-like Android", patched)
+        self.assertIn("_hx_termux_ok = isdir(", patched)
+        compile(patched, "pyphisher.py", "exec")
+        again, info2 = patch_text(patched)
+        self.assertEqual(patched, again)
+        self.assertFalse(info2["termux_fix"])
+        self.assertEqual(again.count("HexPhish: Termux-like Android"), 1)
+
     def test_integrate_and_revert(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "pyphisher"
